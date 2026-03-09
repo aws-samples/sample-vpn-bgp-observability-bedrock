@@ -35,10 +35,6 @@
 - Allow any Bedrock model via BedrockModelId parameter
 - Update deployment instructions for SAM CLI workflow
 
-### Verified
-- Template validated with cfn-lint (0 errors) and Checkov (17 passed, 3 remaining not requested)
-- Successfully deployed and torn down in AWS account (all 10 resources created/deleted cleanly)
-
 ## 1.0.0 (2026-03-04)
 
 - Initial release
