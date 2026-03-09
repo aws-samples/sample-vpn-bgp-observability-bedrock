@@ -1,0 +1,51 @@
+#!/bin/bash
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+#
+# VTI updown script for strongSwan route-based VPN
+# Reference: https://www.edge-cloud.net/2019/07/18/aws-site-2-site-vpn-with-strongswan-frrouting/
+#
+# Replace <PLACEHOLDER> values with your tunnel inside IP addresses.
+# Note: On Ubuntu 22.04 with t3/t3a instances, the primary interface is 'ens5' not 'eth0'.
+
+IP=$(which ip)
+IPTABLES=$(which iptables)
+
+PLUTO_MARK_OUT_ARR=(${PLUTO_MARK_OUT//// })
+PLUTO_MARK_IN_ARR=(${PLUTO_MARK_IN//// })
+case "$PLUTO_CONNECTION" in
+  AWS-VPC-GW1)
+    VTI_INTERFACE=vti1
+    VTI_LOCALADDR=<TUNNEL1_CGW_INSIDE_IP>/30
+    VTI_REMOTEADDR=<TUNNEL1_VGW_INSIDE_IP>/30
+    ;;
+  AWS-VPC-GW2)
+    VTI_INTERFACE=vti2
+    VTI_LOCALADDR=<TUNNEL2_CGW_INSIDE_IP>/30
+    VTI_REMOTEADDR=<TUNNEL2_VGW_INSIDE_IP>/30
+    ;;
+esac
+
+case "${PLUTO_VERB}" in
+  up-client)
+    $IP link add ${VTI_INTERFACE} type vti local ${PLUTO_ME} remote ${PLUTO_PEER} okey ${PLUTO_MARK_OUT_ARR[0]} ikey ${PLUTO_MARK_IN_ARR[0]}
+    sysctl -w net.ipv4.conf.${VTI_INTERFACE}.disable_policy=1
+    sysctl -w net.ipv4.conf.${VTI_INTERFACE}.rp_filter=2 || sysctl -w net.ipv4.conf.${VTI_INTERFACE}.rp_filter=0
+    $IP addr add ${VTI_LOCALADDR} remote ${VTI_REMOTEADDR} dev ${VTI_INTERFACE}
+    $IP link set ${VTI_INTERFACE} up mtu 1436
+    $IPTABLES -t mangle -I FORWARD -o ${VTI_INTERFACE} -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+    # Note: Use UDP 4500 (NAT-T) instead of ESP protocol 50 — EC2 instances use NAT-T
+    $IPTABLES -t mangle -I INPUT -p udp --dport 4500 -s ${PLUTO_PEER} -d ${PLUTO_ME} -j MARK --set-xmark ${PLUTO_MARK_IN}
+    $IP route flush table 220
+    ;;
+  down-client)
+    $IP link del ${VTI_INTERFACE}
+    $IPTABLES -t mangle -D FORWARD -o ${VTI_INTERFACE} -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+    $IPTABLES -t mangle -D INPUT -p udp --dport 4500 -s ${PLUTO_PEER} -d ${PLUTO_ME} -j MARK --set-xmark ${PLUTO_MARK_IN}
+    ;;
+esac
+
+sysctl -w net.ipv4.ip_forward=1
+# Replace 'ens5' with your instance's primary interface name
+sysctl -w net.ipv4.conf.ens5.disable_xfrm=1
+sysctl -w net.ipv4.conf.ens5.disable_policy=1

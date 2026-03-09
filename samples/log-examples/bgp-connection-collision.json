@@ -1,0 +1,20 @@
+[
+  {
+    "timestamp": "2026-02-12T19:10:05.200Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "DOWN",
+    "message": {
+      "details": "BGP session state has changed from OpenSent to Deleted due to notification 6/5 (Cease/Connection Rejected)"
+    }
+  },
+  {
+    "timestamp": "2026-02-12T19:10:06.300Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "UP",
+    "message": {
+      "details": "BGP session state has changed from OpenConfirm to Established"
+    }
+  }
+]

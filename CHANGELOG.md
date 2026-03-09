@@ -1,0 +1,49 @@
+# Changelog
+
+## 1.1.0 (2026-03-09)
+
+### Security Hardening
+- Enable encryption at rest for SNS topic (KMS: alias/aws/sns)
+- Enable encryption at rest for SQS FIFO queue (KMS: alias/aws/sqs)
+- Add Dead Letter Queue (DLQ) for failed Lambda invocations with 14-day retention and KMS encryption
+- Add Lambda concurrency limit (ReservedConcurrentExecutions: 5)
+- Add KMS permissions (kms:GenerateDataKey, kms:Decrypt) scoped to SNS/SQS via kms:ViaService condition
+- Add DLQ to IAM policy SQS resource list
+
+### CloudFormation Best Practices
+- Add Metadata::CloudFormation::Interface for console parameter grouping and labels
+- Add parameter constraints (MinLength, MaxLength, AllowedPattern, MinValue, MaxValue)
+- Add email validation pattern on NotificationEmail parameter
+- Use AWS::Partition pseudo parameter for partition-agnostic ARNs (supports aws, aws-cn, aws-us-gov)
+- Scope Bedrock IAM to specific model ID instead of foundation-model wildcard
+- Add Sid to all IAM policy statements for audit readability
+- Add resource tags (Application: stack name) on all taggable resources
+- Remove hardcoded resource names to support multiple stack deployments in same account
+- Add DLQ URL to stack Outputs
+
+### Infrastructure
+- Add optional CloudWatch Log Group creation for testing/demo scenarios
+- Log group conditionally created via `CreateLogGroup` parameter (default: true)
+- Log group automatically deleted on stack teardown to prevent orphaned resources
+- Set 30-day log retention for cost optimization
+- Add UpdateReplacePolicy: Delete on conditional log group
+- Switch from AWS::Lambda::Function (placeholder ZipFile) to AWS::Serverless::Function with CodeUri
+- Users can now clone and deploy directly with `sam build && sam deploy`
+
+### Documentation
+- Update prerequisites with complete deployment requirements (BGP routing, Bedrock region, SAM CLI)
+- Allow any Bedrock model via BedrockModelId parameter
+- Update deployment instructions for SAM CLI workflow
+
+### Verified
+- Template validated with cfn-lint (0 errors) and Checkov (17 passed, 3 remaining not requested)
+- Successfully deployed and torn down in AWS account (all 10 resources created/deleted cleanly)
+
+## 1.0.0 (2026-03-04)
+
+- Initial release
+- CloudWatch Logs subscription filter for BGP/IKE anomaly detection
+- SQS FIFO deduplication to consolidate alerts
+- Amazon Bedrock (Claude) AI-powered log analysis
+- SNS email notifications with incident summary
+- CloudFormation template for one-click deployment

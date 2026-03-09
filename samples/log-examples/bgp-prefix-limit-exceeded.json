@@ -1,0 +1,38 @@
+[
+  {
+    "timestamp": "2026-02-13T00:28:50.808Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "UP",
+    "message": {
+      "details": "AWS-side peer is reporting a maximum prefix limit warning - received 91 prefixes from neighbor 169.254.100.2, limit is 100"
+    }
+  },
+  {
+    "timestamp": "2026-02-13T00:30:12.123Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "UP",
+    "message": {
+      "details": "AWS-side peer is reporting a maximum prefix limit exceeded - received 101 prefixes from neighbor 169.254.100.2, limit is 100"
+    }
+  },
+  {
+    "timestamp": "2026-02-13T00:30:12.456Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "DOWN",
+    "message": {
+      "details": "BGP session state has changed from Established to Clearing due to notification 6/1 (Cease/Maximum Number of Prefixes Reached)"
+    }
+  },
+  {
+    "timestamp": "2026-02-13T00:30:13.789Z",
+    "resource_id": "vpn-0example_203.0.113.10",
+    "type": "BGPStatus",
+    "status": "DOWN",
+    "message": {
+      "details": "BGP session state has changed from Clearing to Idle"
+    }
+  }
+]

@@ -1,0 +1,274 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AI-powered observability pipeline for AWS Site-to-Site VPN BGP/IKE logs.
+  Detects BGP anomalies via CloudWatch Logs subscription filters, deduplicates
+  with SQS FIFO, analyzes with Amazon Bedrock, and sends alerts via SNS.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: "VPN Configuration"
+        Parameters:
+          - VpnLogGroupName
+          - CreateLogGroup
+      - Label:
+          default: "Notification"
+        Parameters:
+          - NotificationEmail
+      - Label:
+          default: "Analysis Settings"
+        Parameters:
+          - BedrockModelId
+          - LookbackMinutes
+          - DedupWindowSeconds
+    ParameterLabels:
+      VpnLogGroupName:
+        default: "VPN Log Group Name"
+      CreateLogGroup:
+        default: "Create Log Group?"
+      NotificationEmail:
+        default: "Alert Email Address"
+      BedrockModelId:
+        default: "Bedrock Model ID"
+      LookbackMinutes:
+        default: "Log Lookback Window (minutes)"
+      DedupWindowSeconds:
+        default: "Alert Deduplication Window (seconds)"
+
+Parameters:
+  VpnLogGroupName:
+    Type: String
+    Description: CloudWatch Logs group name where VPN BGP/IKE logs are streamed
+    MinLength: 1
+    MaxLength: 512
+    AllowedPattern: "^[a-zA-Z0-9._/\\-]+$"
+    ConstraintDescription: >
+      Must be a valid CloudWatch Logs group name (alphanumeric, dots, hyphens,
+      underscores, forward slashes).
+  NotificationEmail:
+    Type: String
+    Description: Email address for VPN alert notifications
+    AllowedPattern: "^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$"
+    ConstraintDescription: Must be a valid email address.
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
+    Description: Amazon Bedrock model ID for log analysis
+  LookbackMinutes:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 60
+    Description: Minutes of log history to query per analysis window (1-60)
+  DedupWindowSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 60
+    MaxValue: 900
+    Description: SQS FIFO deduplication window in seconds (60-900)
+  CreateLogGroup:
+    Type: String
+    Default: "true"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: >
+      Set to "true" to create a new CloudWatch Log Group (for testing/demos).
+      Set to "false" if the log group already exists (e.g., VPN BGP logging enabled).
+
+Conditions:
+  ShouldCreateLogGroup: !Equals [!Ref CreateLogGroup, "true"]
+
+Resources:
+
+  # --- CloudWatch Log Group (created only for testing/demos) ---
+  VpnLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: ShouldCreateLogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Ref VpnLogGroupName
+      RetentionInDays: 30
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+        - Key: Purpose
+          Value: vpn-bgp-observability
+
+  # --- SNS Topic for alert emails ---
+  VpnAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+
+  VpnAlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref VpnAlertTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
+  # --- SQS FIFO Queue for event deduplication ---
+  VpnAlertQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-alerts.fifo"
+      FifoQueue: true
+      ContentBasedDeduplication: false
+      MessageRetentionPeriod: 3600
+      VisibilityTimeout: 180
+      KmsMasterKeyId: alias/aws/sqs
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+
+  # --- Dead Letter Queue for failed Lambda invocations ---
+  AnalyzerDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-dlq"
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: alias/aws/sqs
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+
+  # --- Lambda execution role ---
+  AnalyzerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+      Policies:
+        - PolicyName: vpn-bgp-analyzer-policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CloudWatchLogsRead
+                Effect: Allow
+                Action:
+                  - logs:GetLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${VpnLogGroupName}:*"
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}"
+              - Sid: SnsPublish
+                Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref VpnAlertTopic
+              - Sid: SqsAccess
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource:
+                  - !GetAtt VpnAlertQueue.Arn
+                  - !GetAtt AnalyzerDLQ.Arn
+              - Sid: KmsForEncryptedResources
+                Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService:
+                      - !Sub "sns.${AWS::Region}.amazonaws.com"
+                      - !Sub "sqs.${AWS::Region}.amazonaws.com"
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+
+  # --- Lambda function (dual-mode: collector + analyzer) ---
+  AnalyzerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-analyzer"
+      Runtime: python3.12
+      Handler: vpn_bgp_analyzer.lambda_handler
+      Role: !GetAtt AnalyzerRole.Arn
+      CodeUri: src/lambda/
+      Timeout: 120
+      MemorySize: 512
+      ReservedConcurrentExecutions: 5
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt AnalyzerDLQ.Arn
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref VpnAlertTopic
+          SQS_QUEUE_URL: !Ref VpnAlertQueue
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          LOG_GROUP: !Ref VpnLogGroupName
+          LOOKBACK_MINUTES: !Ref LookbackMinutes
+          DEDUP_WINDOW_SECONDS: !Ref DedupWindowSeconds
+      Tags:
+        Application: !Ref AWS::StackName
+
+  # --- SQS FIFO -> Lambda event source mapping ---
+  SqsEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt VpnAlertQueue.Arn
+      FunctionName: !Ref AnalyzerFunction
+      BatchSize: 1
+      Enabled: true
+
+  # --- Allow CloudWatch Logs to invoke Lambda ---
+  CwLogsInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AnalyzerFunction
+      Action: lambda:InvokeFunction
+      Principal: !Sub "logs.${AWS::Region}.amazonaws.com"
+      SourceArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${VpnLogGroupName}:*"
+
+  # --- CloudWatch Logs subscription filter for BGP/IKE anomalies ---
+  VpnLogSubscriptionFilter:
+    Type: AWS::Logs::SubscriptionFilter
+    DependsOn:
+      - CwLogsInvokePermission
+    Properties:
+      LogGroupName: !Ref VpnLogGroupName
+      FilterName: vpn-bgp-anomaly-filter
+      FilterPattern: '?"Cease" ?"prefix limit" ?"\"status\":\"DOWN\"" ?"DENIED" ?"ike_phase1_state\":\"down" ?"ike_phase2_state\":\"down"'
+      DestinationArn: !GetAtt AnalyzerFunction.Arn
+
+Outputs:
+  AnalyzerFunctionArn:
+    Description: Lambda function ARN
+    Value: !GetAtt AnalyzerFunction.Arn
+  SnsTopicArn:
+    Description: SNS topic for VPN alerts
+    Value: !Ref VpnAlertTopic
+  SqsQueueUrl:
+    Description: SQS FIFO queue URL
+    Value: !Ref VpnAlertQueue
+  DlqUrl:
+    Description: Dead Letter Queue URL for failed analyses
+    Value: !Ref AnalyzerDLQ
+  SubscriptionFilterPattern:
+    Description: CloudWatch Logs subscription filter pattern
+    Value: '?"Cease" ?"prefix limit" ?"\"status\":\"DOWN\"" ?"DENIED" ?"ike_phase1_state\":\"down" ?"ike_phase2_state\":\"down"'

@@ -1,0 +1,21 @@
+! Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+! SPDX-License-Identifier: MIT-0
+!
+! FRR BGP configuration for AWS Site-to-Site VPN
+! Replace <PLACEHOLDER> values with your tunnel inside IPs and ASNs.
+!
+! Enable bgpd in /etc/frr/daemons: set bgpd=yes
+! Then apply this config via: sudo vtysh < frr-bgp.conf
+
+configure terminal
+router bgp <YOUR_ASN>
+ no bgp ebgp-requires-policy
+ neighbor <TUNNEL1_VGW_INSIDE_IP> remote-as <AWS_ASN>
+ neighbor <TUNNEL2_VGW_INSIDE_IP> remote-as <AWS_ASN>
+ address-family ipv4 unicast
+  neighbor <TUNNEL1_VGW_INSIDE_IP> soft-reconfiguration inbound
+  neighbor <TUNNEL2_VGW_INSIDE_IP> soft-reconfiguration inbound
+  network <YOUR_ON_PREMISES_CIDR>
+ exit-address-family
+end
+write
