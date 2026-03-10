@@ -10,6 +10,11 @@
 #     --vpn-connection-id <vpn-id> \
 #     --vpn-connection-device-type-id <generic-device-id> \
 #     --internet-key-exchange-version ikev1 --output text
+#
+# IMPORTANT: This template uses AES-256, SHA-256, and 2048-bit DH group for security.
+# If your AWS VPN connection was created with Phase 1/2 defaults (AES-128-SHA1-modp1024),
+# you must modify the VPN connection to use stronger crypto before using this config.
+# See: https://docs.aws.amazon.com/vpn/latest/s2svpn/VPNTunnels.html
 
 conn %default
     leftauth=psk

@@ -138,7 +138,7 @@ def _query_ike_events(streams, start_ms, end_ms):
                 startTime=start_ms,
                 endTime=end_ms,
                 startFromHead=True,
-                limit=30,
+                limit=200,
             )
             for ev in resp.get("events", []):
                 try:
@@ -276,7 +276,7 @@ def collect_and_analyze():
             print(f"Published to SNS: {subject}")
         except Exception as e:
             print(f"SNS publish failed: {e}")
-            raise
+            raise  # Re-raise to prevent SQS message deletion on failure
 
 
 def lambda_handler(event, context):
@@ -289,7 +289,9 @@ def lambda_handler(event, context):
     """
     # Mode 1: SQS trigger (delayed analysis)
     if "Records" in event and event["Records"][0].get("eventSource") == "aws:sqs":
-        print(f"SQS trigger: {len(event['Records'])} messages. Running analysis.")
+        print(f"SQS trigger: {len(event['Records'])} messages. Waiting 30s for log ingestion...")
+        time.sleep(30)  # Wait for CloudWatch to ingest all BGP + IKE events from the incident
+        print("Running analysis.")
         collect_and_analyze()
         return {"statusCode": 200, "body": "Analyzed"}
 
