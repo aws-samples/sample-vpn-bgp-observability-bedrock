@@ -276,6 +276,7 @@ def collect_and_analyze():
             print(f"Published to SNS: {subject}")
         except Exception as e:
             print(f"SNS publish failed: {e}")
+            raise
 
 
 def lambda_handler(event, context):
