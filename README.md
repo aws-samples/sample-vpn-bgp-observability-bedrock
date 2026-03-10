@@ -43,7 +43,7 @@ The pipeline detects and analyzes these VPN-specific BGP/IKE patterns:
 | Connection collision | Cease 6/5, OpenSent → Deleted | Identifies simultaneous BGP OPEN, explains resolution |
 | Hold timer expired | Established → Clearing → Idle | Correlates with IKE state, identifies keepalive failures |
 | BGP session lifecycle | State transitions (Idle → Established) | Confirms healthy establishment, flags slow convergence |
-| IKE tunnel failure | ike_phase1_state: down | Correlates with BGP impact, recommends IKE troubleshooting |
+| IKE tunnel failure | ike_phase1_state: down, ike_phase2_state: down | Correlates with BGP impact, recommends IKE troubleshooting |
 
 ## Prerequisites
 
