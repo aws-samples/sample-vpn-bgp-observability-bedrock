@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 (2026-03-10)
+
+### Bug Fixes
+- Re-raise SNS publish exception so failed alerts retry via SQS and route to DLQ
+- Upgrade IPSec crypto defaults from AES-128/SHA-1/modp1024 to AES-256/SHA-256/modp2048
+- Add KMS encryption to manual deployment guide (SNS and SQS CLI commands)
+- Scope Bedrock IAM in manual deployment to specific model instead of wildcard
+
 ## 1.1.0 (2026-03-09)
 
 ### Security Hardening
@@ -34,6 +42,10 @@
 - Update prerequisites with complete deployment requirements (BGP routing, Bedrock region, SAM CLI)
 - Allow any Bedrock model via BedrockModelId parameter
 - Update deployment instructions for SAM CLI workflow
+
+### Verified
+- Template validated with cfn-lint (0 errors) and Checkov (17 passed, 3 remaining not requested)
+- Successfully deployed and torn down in AWS account (all 10 resources created/deleted cleanly)
 
 ## 1.0.0 (2026-03-04)
 
