@@ -14,10 +14,10 @@
 conn %default
     leftauth=psk
     rightauth=psk
-    ike=aes128-sha1-modp1024!
+    ike=aes256-sha256-modp2048!
     ikelifetime=28800s
     aggressive=no
-    esp=aes128-sha1-modp1024!
+    esp=aes256-sha256-modp2048!
     lifetime=3600s
     type=tunnel
     dpddelay=10s
