@@ -38,7 +38,21 @@ QUEUE_ARN=$(aws sqs get-queue-attributes \
   --query "Attributes.QueueArn" --output text)
 ```
 
-## Step 3: Create IAM Role
+## Step 3: Create Dead Letter Queue
+
+```bash
+DLQ_URL=$(aws sqs create-queue \
+  --queue-name vpn-bgp-analyzer-dlq \
+  --attributes '{"MessageRetentionPeriod":"1209600","KmsMasterKeyId":"alias/aws/sqs"}' \
+  --query "QueueUrl" --output text)
+
+DLQ_ARN=$(aws sqs get-queue-attributes \
+  --queue-url "$DLQ_URL" \
+  --attribute-names QueueArn \
+  --query "Attributes.QueueArn" --output text)
+```
+
+## Step 4: Create IAM Role
 
 ```bash
 ACCOUNT_ID=$(aws sts get-caller-identity --query "Account" --output text)
@@ -83,12 +97,22 @@ cat > /tmp/analyzer-policy.json << EOF
     {
       "Effect": "Allow",
       "Action": ["sqs:SendMessage","sqs:ReceiveMessage","sqs:DeleteMessage","sqs:GetQueueAttributes"],
-      "Resource": "${QUEUE_ARN}"
+      "Resource": ["${QUEUE_ARN}","${DLQ_ARN}"]
     },
     {
       "Effect": "Allow",
       "Action": ["logs:GetLogEvents","logs:DescribeLogStreams"],
       "Resource": "arn:aws:logs:us-east-1:${ACCOUNT_ID}:log-group:<YOUR_VPN_LOG_GROUP>:*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["kms:GenerateDataKey","kms:Decrypt"],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": ["sns.us-east-1.amazonaws.com","sqs.us-east-1.amazonaws.com"]
+        }
+      }
     }
   ]
 }
@@ -103,7 +127,7 @@ echo "Waiting 10s for IAM propagation..."
 sleep 10
 ```
 
-## Step 4: Package and Deploy Lambda
+## Step 5: Package and Deploy Lambda
 
 ```bash
 cd src/lambda
@@ -118,14 +142,19 @@ aws lambda create-function \
   --zip-file fileb:///tmp/vpn-bgp-analyzer.zip \
   --timeout 120 \
   --memory-size 512 \
+  --dead-letter-config "TargetArn=${DLQ_ARN}" \
   --environment "Variables={SNS_TOPIC_ARN=${SNS_ARN},SQS_QUEUE_URL=${QUEUE_URL},BEDROCK_MODEL_ID=anthropic.claude-3-haiku-20240307-v1:0,LOG_GROUP=<YOUR_VPN_LOG_GROUP>,LOOKBACK_MINUTES=7,DEDUP_WINDOW_SECONDS=300}"
+
+aws lambda put-function-concurrency \
+  --function-name vpn-bgp-analyzer \
+  --reserved-concurrent-executions 5
 
 LAMBDA_ARN=$(aws lambda get-function \
   --function-name vpn-bgp-analyzer \
   --query "Configuration.FunctionArn" --output text)
 ```
 
-## Step 5: Create SQS → Lambda Event Source Mapping
+## Step 6: Create SQS → Lambda Event Source Mapping
 
 ```bash
 aws lambda create-event-source-mapping \
@@ -134,7 +163,7 @@ aws lambda create-event-source-mapping \
   --batch-size 1
 ```
 
-## Step 6: Create CloudWatch Logs Subscription Filter
+## Step 7: Create CloudWatch Logs Subscription Filter
 
 ```bash
 aws lambda add-permission \
@@ -151,7 +180,7 @@ aws logs put-subscription-filter \
   --destination-arn "$LAMBDA_ARN"
 ```
 
-## Step 7: Test
+## Step 8: Test
 
 ```bash
 aws lambda invoke \
