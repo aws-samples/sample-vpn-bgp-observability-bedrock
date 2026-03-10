@@ -11,7 +11,10 @@ Step-by-step CLI instructions for deploying the VPN BGP observability pipeline w
 ## Step 1: Create SNS Topic
 
 ```bash
-SNS_ARN=$(aws sns create-topic --name vpn-bgp-alerts --query "TopicArn" --output text)
+SNS_ARN=$(aws sns create-topic \
+  --name vpn-bgp-alerts \
+  --attributes '{"KmsMasterKeyId":"alias/aws/sns"}' \
+  --query "TopicArn" --output text)
 
 aws sns subscribe \
   --topic-arn "$SNS_ARN" \
@@ -26,7 +29,7 @@ echo "Confirm the subscription in your email inbox."
 ```bash
 QUEUE_URL=$(aws sqs create-queue \
   --queue-name vpn-bgp-alerts.fifo \
-  --attributes '{"FifoQueue":"true","ContentBasedDeduplication":"false","MessageRetentionPeriod":"3600","VisibilityTimeout":"180"}' \
+  --attributes '{"FifoQueue":"true","ContentBasedDeduplication":"false","MessageRetentionPeriod":"3600","VisibilityTimeout":"180","KmsMasterKeyId":"alias/aws/sqs"}' \
   --query "QueueUrl" --output text)
 
 QUEUE_ARN=$(aws sqs get-queue-attributes \
@@ -70,7 +73,7 @@ cat > /tmp/analyzer-policy.json << EOF
     {
       "Effect": "Allow",
       "Action": ["bedrock:InvokeModel"],
-      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/*"
+      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0"
     },
     {
       "Effect": "Allow",
