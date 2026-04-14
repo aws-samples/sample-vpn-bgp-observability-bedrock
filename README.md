@@ -1,6 +1,6 @@
 # Building Intelligent VPN Observability: Decoding AWS Site-to-Site VPN Logs with Amazon Bedrock
 
-> **Important**: This is sample code for demonstration and educational purposes only. It is not intended for production use without additional security hardening, testing, and review. You should work with your security and legal teams to meet your organization's security, regulatory, and compliance requirements before deployment. Deploying this sample may incur AWS charges for Lambda, SQS, SNS, CloudWatch Logs, and Amazon Bedrock usage.
+> **Note:** This is sample code intended as a reference implementation. You can use it as a foundation for your own solution, but it is not production-ready out of the box. Before deploying, work with your security and compliance teams to apply appropriate hardening for your environment. Deploying this sample may incur AWS charges for Lambda, SQS, SNS, CloudWatch Logs, and Amazon Bedrock usage — see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. No warranty is implied.
 
 This sample demonstrates how to build an AI-powered observability pipeline for AWS Site-to-Site VPN connections. It uses the BGP and IKE logging feature to stream VPN events to Amazon CloudWatch Logs, then automatically analyzes anomalies using Amazon Bedrock to generate actionable remediation recommendations.
 
