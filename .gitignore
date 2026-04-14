@@ -28,3 +28,8 @@ packaged.yaml
 
 # Logs
 *.log
+
+# Blog draft files (internal, not part of sample code)
+blog-draft.*
+generated-diagrams/
+~$*

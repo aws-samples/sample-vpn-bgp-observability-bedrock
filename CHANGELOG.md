@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 (2026-04-14)
+
+### Changed
+- Upgraded default Bedrock model from `anthropic.claude-3-haiku-20240307-v1:0` to `us.anthropic.claude-haiku-4-5-20251001-v1:0` (Claude Haiku 4.5 via US inference profile)
+- Updated IAM policy ARN format from `foundation-model` to `inference-profile` for Haiku 4.5 compatibility
+
 ## 1.2.0 (2026-03-10)
 
 ### Bug Fixes

@@ -25,7 +25,7 @@ sqs = boto3.client("sqs")
 
 # Configuration via environment variables
 SNS_TOPIC_ARN = os.environ.get("SNS_TOPIC_ARN", "")
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0")
+MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-20251001-v1:0")
 LOG_GROUP = os.environ.get("LOG_GROUP", "")
 LOOKBACK_MINUTES = int(os.environ.get("LOOKBACK_MINUTES", "7"))
 SQS_QUEUE_URL = os.environ.get("SQS_QUEUE_URL", "")

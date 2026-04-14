@@ -87,7 +87,7 @@ cat > /tmp/analyzer-policy.json << EOF
     {
       "Effect": "Allow",
       "Action": ["bedrock:InvokeModel"],
-      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0"
+      "Resource": "arn:aws:bedrock:us-east-1:*:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
     },
     {
       "Effect": "Allow",
@@ -143,7 +143,7 @@ aws lambda create-function \
   --timeout 120 \
   --memory-size 512 \
   --dead-letter-config "TargetArn=${DLQ_ARN}" \
-  --environment "Variables={SNS_TOPIC_ARN=${SNS_ARN},SQS_QUEUE_URL=${QUEUE_URL},BEDROCK_MODEL_ID=anthropic.claude-3-haiku-20240307-v1:0,LOG_GROUP=<YOUR_VPN_LOG_GROUP>,LOOKBACK_MINUTES=7,DEDUP_WINDOW_SECONDS=300}"
+  --environment "Variables={SNS_TOPIC_ARN=${SNS_ARN},SQS_QUEUE_URL=${QUEUE_URL},BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0,LOG_GROUP=<YOUR_VPN_LOG_GROUP>,LOOKBACK_MINUTES=7,DEDUP_WINDOW_SECONDS=300}"
 
 aws lambda put-function-concurrency \
   --function-name vpn-bgp-analyzer \

@@ -70,7 +70,7 @@ sam deploy --guided \
   --parameter-overrides \
     VpnLogGroupName=<your-vpn-log-group> \
     NotificationEmail=<your-email> \
-    BedrockModelId=anthropic.claude-3-haiku-20240307-v1:0
+    BedrockModelId=us.anthropic.claude-haiku-4-5-20251001-v1:0
 ```
 
 If you already have a VPN connection with BGP logging enabled (log group exists), add:
@@ -91,7 +91,7 @@ See [docs/manual-deployment.md](docs/manual-deployment.md) for step-by-step CLI 
 | `LOG_GROUP` | *(required)* | CloudWatch Logs group name for VPN logs |
 | `SNS_TOPIC_ARN` | *(required)* | SNS topic ARN for alert notifications |
 | `SQS_QUEUE_URL` | *(required)* | SQS FIFO queue URL for deduplication |
-| `BEDROCK_MODEL_ID` | `anthropic.claude-3-haiku-20240307-v1:0` | Bedrock model ID |
+| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID (inference profile) |
 | `LOOKBACK_MINUTES` | `7` | Minutes of logs to query per analysis |
 | `DEDUP_WINDOW_SECONDS` | `300` | SQS FIFO dedup window (seconds) |
 
