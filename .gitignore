@@ -32,4 +32,6 @@ packaged.yaml
 # Blog draft files (internal, not part of sample code)
 blog-draft.*
 generated-diagrams/
+generate_*_diagram.py
+_sandbox_*/
 ~$*

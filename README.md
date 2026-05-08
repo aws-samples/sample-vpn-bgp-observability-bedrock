@@ -50,7 +50,7 @@ The pipeline detects and analyzes these VPN-specific BGP/IKE patterns:
 - An AWS account with an active [AWS Site-to-Site VPN connection](https://docs.aws.amazon.com/vpn/latest/s2svpn/VPC_VPN.html) using BGP routing
 - [BGP logging enabled](https://docs.aws.amazon.com/vpn/latest/s2svpn/monitoring-logging.html) on the VPN connection — this creates a CloudWatch Log Group with BGP/IKE event streams
 - Note the CloudWatch Log Group name from the VPN console (you'll need it as a deployment parameter)
-- [Amazon Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html) enabled for Anthropic Claude Haiku (default) or your preferred model in your deployment region. You can use any Bedrock model by setting the `BedrockModelId` parameter (e.g., `anthropic.claude-3-sonnet-20240229-v1:0`, `anthropic.claude-3-5-sonnet-20241022-v2:0`)
+- [Amazon Bedrock model access](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html) enabled for Anthropic Claude Haiku 4.5 (default) or your preferred model in your deployment region. You can use any Bedrock model by setting the `BedrockModelId` parameter (for example, `us.anthropic.claude-haiku-4-5-20251001-v1:0` or `us.anthropic.claude-sonnet-4-5-20250929-v1:0` for the Claude 4.5 family)
 - An email address for SNS alert notifications
 - [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) installed
 - AWS CLI v2 and Python 3.12+
@@ -117,7 +117,7 @@ You can customize the prompt for your environment by modifying the `PROMPT_TEMPL
 
 - **Lambda**: ~$0.01/month (invoked only on VPN anomalies)
 - **SQS FIFO**: ~$0.01/month (minimal message volume)
-- **Bedrock (Claude Haiku)**: ~$0.001 per analysis (input + output tokens)
+- **Bedrock (Claude Haiku 4.5)**: ~$0.001 per analysis (input + output tokens)
 - **CloudWatch Logs**: Standard log ingestion/storage rates apply
 - **SNS**: Free tier covers most use cases
 
