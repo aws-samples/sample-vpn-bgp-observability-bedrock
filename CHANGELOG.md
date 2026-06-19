@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0 (2026-06-16)
+
+### Changed (architecture)
+- Split the single dual-mode Lambda into two single-purpose functions sharing one code package: **Collector** (`cloudwatch_handler`) and **Analyzer** (`sqs_handler`), each with its own least-privilege IAM role (Collector: `sqs:SendMessage` only; Analyzer: CloudWatch Logs read, `bedrock:InvokeModel`, `sns:Publish`, SQS consume)
+- Replaced the in-function `time.sleep(30)` with an SQS FIFO **delivery delay** (new `AnalysisDelaySeconds` parameter, default 30) — no Lambda compute billed while waiting for log ingestion
+
+### Bug Fixes
+- **Duplicate emails:** replaced the time-bucketed deduplication ID (`vpn-alert-{epoch // 300}`) with a constant ID (`vpn-bgp-incident`). The old fixed wall-clock buckets split an incident that spanned a 5-minute boundary into two emails; a constant ID makes the FIFO 5-minute interval a sliding window anchored at the first event, so one incident produces one email. Removed the now-unused `DedupWindowSeconds` parameter / `DEDUP_WINDOW_SECONDS` variable
+- **Bedrock access denied:** the default model is a cross-region inference profile, but the IAM policy scoped `bedrock:InvokeModel` to a `foundation-model/${BedrockModelId}` ARN, causing AccessDenied. Policy now grants invoke on the `inference-profile` ARN and the underlying `foundation-model/*` the profile routes to
+
+### Verified
+- Template validated with `sam validate --lint`; `sam build` succeeds for both functions
+- End-to-end tested against a live Site-to-Site VPN (StrongSwan/FRR customer gateway): BGP-only reset (FRR restart) and full BGP+IKE outage (IPsec down) each produced exactly one consolidated email with correct AI correlation
+- Also deployed via both `sam deploy` and `aws cloudformation package`/`deploy` (customer path)
+
 ## 1.3.0 (2026-04-14)
 
 ### Changed

@@ -20,28 +20,35 @@ Network operations teams troubleshooting AWS Site-to-Site VPN connectivity issue
             │                      │
             ▼                      ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Lambda (Collector Mode)                                         │
-│  - Receives subscription filter event                            │
-│  - Sends FIFO message with 5-min dedup ID                       │
-│  - Dedup ID = vpn-alert-{epoch // 300}                          │
+│  Collector Lambda  (handler: cloudwatch_handler)                 │
+│  - Invoked by the subscription filter                            │
+│  - Sends a small trigger token to SQS FIFO                       │
+│  - Constant dedup ID: "vpn-bgp-incident"                        │
+│  - Least-privilege role: sqs:SendMessage only                    │
 └────────────────────────┬────────────────────────────────────────┘
                          │
                          ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │  SQS FIFO Queue                                                  │
 │  - MessageGroupId: vpn-bgp-alerts                                │
-│  - 5-min dedup window collapses all events to 1 message          │
+│  - Constant dedup ID + 5-min FIFO interval = sliding window      │
+│    that collapses an incident to 1 message (even across a        │
+│    wall-clock boundary)                                          │
+│  - 30s delivery delay lets CloudWatch finish ingesting events    │
+│  - Holds a trigger token only, never log data                    │
 │  - Result: 1 analysis per incident, not 1 per log entry          │
 └────────────────────────┬────────────────────────────────────────┘
                          │
                          ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Lambda (Analyzer Mode)                                          │
-│  1. Queries CW Logs (last 7 min, all 4 streams)                 │
+│  Analyzer Lambda  (handler: sqs_handler)                         │
+│  1. Queries CW Logs itself (last 7 min, all 4 streams)          │
 │  2. Filters: BGPStatus events + IKE down/error only             │
 │  3. Builds VPN-specific prompt with event context                │
 │  4. Calls Amazon Bedrock (Claude) with retry/backoff             │
 │  5. Publishes ONE consolidated email via SNS                     │
+│  - Least-privilege role: logs read, bedrock:InvokeModel,         │
+│    sns:Publish, SQS consume                                      │
 └────────────────────────┬────────────────────────────────────────┘
                          │
                          ▼
@@ -63,7 +70,11 @@ A single VPN incident generates multiple log entries:
 | Prefix limit exceeded | ~10 (warnings + Cease + route withdrawals) |
 | Hold timer expired | ~6 (BGP clearing + IKE DPD timeout) |
 
-Without deduplication, each log entry triggers a separate Lambda invocation and email. The FIFO queue uses a time-windowed deduplication ID (`vpn-alert-{epoch // 300}`) so all events within the same 5-minute window produce exactly one analysis.
+Without deduplication, each log entry triggers a separate Lambda invocation and email. The Collector sends a small trigger token to the FIFO queue using a **constant deduplication ID** (`vpn-bgp-incident`). Because the SQS FIFO deduplication interval is a fixed 5 minutes anchored at the first accepted message, a constant ID acts as a sliding window: all of an incident's triggers collapse into exactly one message, even when the incident straddles a wall-clock boundary.
+
+> **Note:** An earlier version used a time-bucketed ID (`vpn-alert-{epoch // 300}`). Because those buckets align to fixed wall-clock boundaries (:00, :05, :10…), an incident whose events span a boundary was split across two buckets and produced two emails. A constant ID avoids that.
+
+The queue carries only a trigger token, never log data — the Analyzer reads the events from CloudWatch Logs itself. The queue's 30-second delivery delay defers the Analyzer until CloudWatch has ingested the incident's correlated BGP and IKE events.
 
 ## Subscription Filter Pattern
 

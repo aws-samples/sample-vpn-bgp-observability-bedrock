@@ -4,12 +4,16 @@
 """
 AWS Site-to-Site VPN BGP/IKE Log Analyzer with Amazon Bedrock.
 
-This Lambda function operates in two modes:
-  1. Collector mode (triggered by CloudWatch Logs subscription filter):
-     Sends a deduplicated message to SQS FIFO to batch events.
-  2. Analyzer mode (triggered by SQS FIFO):
-     Queries CloudWatch Logs for recent BGP/IKE events, sends them to
-     Amazon Bedrock for AI analysis, and publishes results via SNS.
+This module exposes two independent Lambda entry points that share helper code:
+  1. cloudwatch_handler (Collector): triggered by the CloudWatch Logs subscription
+     filter. Sends a deduplicated message to the SQS FIFO queue to batch events.
+  2. sqs_handler (Analyzer): triggered by the SQS FIFO queue. Queries CloudWatch
+     Logs for recent BGP/IKE events, sends them to Amazon Bedrock for analysis,
+     and publishes the consolidated report through Amazon SNS.
+
+Each handler is deployed as a separate Lambda function with its own least-privilege
+IAM role. The wait for CloudWatch log ingestion is handled by the SQS queue delivery
+delay, so neither handler blocks on an in-function sleep.
 """
 
 import json
@@ -29,8 +33,16 @@ MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-haiku-4-5-202
 LOG_GROUP = os.environ.get("LOG_GROUP", "")
 LOOKBACK_MINUTES = int(os.environ.get("LOOKBACK_MINUTES", "7"))
 SQS_QUEUE_URL = os.environ.get("SQS_QUEUE_URL", "")
-DEDUP_WINDOW_SECONDS = int(os.environ.get("DEDUP_WINDOW_SECONDS", "300"))
 
+# A constant deduplication ID lets the SQS FIFO 5-minute deduplication interval
+# act as a sliding window anchored at the first event of an incident. (A
+# time-bucketed ID such as epoch // window splits an incident that straddles a
+# wall-clock boundary into multiple alerts.)
+DEDUP_ID = os.environ.get("DEDUP_ID", "vpn-bgp-incident")
+
+# For production, consider externalizing this prompt to Amazon Bedrock Prompt
+# Management so it can be versioned and updated independently of the function code:
+# https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management.html
 PROMPT_TEMPLATE = """You are an AWS networking expert analyzing Site-to-Site VPN logs \
 from CloudWatch.
 
@@ -279,46 +291,44 @@ def collect_and_analyze():
             raise  # Re-raise to prevent SQS message deletion on failure
 
 
-def lambda_handler(event, context):
+def cloudwatch_handler(event, context):
     """
-    Entry point. Routes to collector or analyzer mode based on event source.
+    Collector entry point. Triggered by the CloudWatch Logs subscription filter.
 
-    - SQS trigger → analyzer mode (query logs, call Bedrock, publish SNS)
-    - CloudWatch Logs trigger → collector mode (send dedup message to SQS FIFO)
-    - Direct invoke → analyzer mode
+    Sends a single deduplicated message to the SQS FIFO queue so that all events
+    belonging to the same incident are collapsed into one analysis. A constant
+    deduplication ID means the SQS FIFO 5-minute deduplication interval suppresses
+    repeat messages for the duration of an incident (anchored at the first event),
+    so an incident that spans a wall-clock boundary still produces one email. The
+    SQS queue delivery delay defers the downstream analyzer invocation until
+    CloudWatch has ingested the correlated BGP and IKE events, so no in-function
+    sleep is needed.
     """
-    # Mode 1: SQS trigger (delayed analysis)
-    if "Records" in event and event["Records"][0].get("eventSource") == "aws:sqs":
-        print(f"SQS trigger: {len(event['Records'])} messages. Waiting 30s for log ingestion...")
-        time.sleep(30)  # Wait for CloudWatch to ingest all BGP + IKE events from the incident
-        print("Running analysis.")
-        collect_and_analyze()
-        return {"statusCode": 200, "body": "Analyzed"}
+    print("CloudWatch Logs trigger. Sending FIFO SQS message.")
+    if not SQS_QUEUE_URL:
+        print("SQS_QUEUE_URL not configured. Cannot queue analysis.")
+        return {"statusCode": 500, "body": "SQS_QUEUE_URL not configured"}
 
-    # Mode 2: CloudWatch Logs subscription filter trigger (collector)
-    if "awslogs" in event:
-        print("CW Logs trigger. Sending FIFO SQS message.")
-        if SQS_QUEUE_URL:
-            try:
-                dedup_id = f"vpn-alert-{int(time.time()) // DEDUP_WINDOW_SECONDS}"
-                sqs.send_message(
-                    QueueUrl=SQS_QUEUE_URL,
-                    MessageBody=json.dumps(
-                        {"trigger": "cwlogs", "time": int(time.time())}
-                    ),
-                    MessageGroupId="vpn-bgp-alerts",
-                    MessageDeduplicationId=dedup_id,
-                )
-                print(f"Queued FIFO message (dedup: {dedup_id})")
-            except Exception as e:
-                print(f"SQS send failed: {e}. Running analysis directly.")
-                collect_and_analyze()
-        else:
-            print("No SQS_QUEUE_URL configured. Running analysis directly.")
-            collect_and_analyze()
-        return {"statusCode": 200, "body": "Queued"}
+    sqs.send_message(
+        QueueUrl=SQS_QUEUE_URL,
+        MessageBody=json.dumps({"trigger": "cwlogs", "time": int(time.time())}),
+        MessageGroupId="vpn-bgp-alerts",
+        MessageDeduplicationId=DEDUP_ID,
+    )
+    print(f"Queued FIFO message (dedup: {DEDUP_ID})")
+    return {"statusCode": 200, "body": "Queued"}
 
-    # Mode 3: Manual or EventBridge invoke
-    print("Direct invoke. Running analysis.")
+
+def sqs_handler(event, context):
+    """
+    Analyzer entry point. Triggered by the SQS FIFO queue.
+
+    Queries CloudWatch Logs for recent BGP/IKE events, sends them to Amazon Bedrock
+    for analysis, and publishes the consolidated report through Amazon SNS. The wait
+    for log ingestion is handled by the SQS queue delivery delay, so this handler
+    does not block on an in-function sleep.
+    """
+    record_count = len(event.get("Records", []))
+    print(f"SQS trigger: {record_count} message(s). Running analysis.")
     collect_and_analyze()
     return {"statusCode": 200, "body": "Analyzed"}

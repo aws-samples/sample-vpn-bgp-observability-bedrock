@@ -49,7 +49,7 @@ This generates Hold Timer Expired, BGP state transitions (Established → Cleari
 
 ### Scenario 3: Manual Lambda Invocation
 
-Test the analyzer directly without waiting for VPN events:
+Test the Analyzer directly without waiting for VPN events (an empty event runs the analysis path):
 
 ```bash
 aws lambda invoke \
@@ -67,16 +67,21 @@ This queries the last N minutes of logs and runs the full analysis pipeline.
 After triggering a test scenario:
 
 1. Check CloudWatch Logs for the subscription filter matches
-2. Check SQS FIFO queue for the deduplicated message
-3. Check Lambda CloudWatch Logs for execution output
-4. Check your email for the AI analysis report
+2. Check the **Collector** logs — it should enqueue one trigger token to SQS FIFO (dedup ID `vpn-bgp-incident`)
+3. Check the **Analyzer** logs — after the SQS delivery delay it queries CloudWatch Logs, calls Bedrock, and publishes one SNS message
+4. Check your email for the single consolidated AI analysis report
 
 ```bash
-# Check Lambda logs
+# Collector logs (enqueue)
+aws logs tail /aws/lambda/vpn-bgp-collector --since 5m
+
+# Analyzer logs (query + Bedrock + SNS publish)
 aws logs tail /aws/lambda/vpn-bgp-analyzer --since 5m
 
-# Check SQS queue depth
+# SQS queue depth (holds at most one trigger token per incident window)
 aws sqs get-queue-attributes \
   --queue-url <YOUR_QUEUE_URL> \
   --attribute-names ApproximateNumberOfMessages
 ```
+
+> **Tip:** A single incident can trip the subscription filter many times across both tunnels and both BGP/IKE streams. You should still receive exactly **one** email — the constant FIFO deduplication ID collapses the incident into one analysis, even if its events span a 5-minute wall-clock boundary.

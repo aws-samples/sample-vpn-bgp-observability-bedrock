@@ -25,7 +25,7 @@ Metadata:
         Parameters:
           - BedrockModelId
           - LookbackMinutes
-          - DedupWindowSeconds
+          - AnalysisDelaySeconds
     ParameterLabels:
       VpnLogGroupName:
         default: "VPN Log Group Name"
@@ -37,8 +37,8 @@ Metadata:
         default: "Bedrock Model ID"
       LookbackMinutes:
         default: "Log Lookback Window (minutes)"
-      DedupWindowSeconds:
-        default: "Alert Deduplication Window (seconds)"
+      AnalysisDelaySeconds:
+        default: "Analysis Delivery Delay (seconds)"
 
 Parameters:
   VpnLogGroupName:
@@ -65,12 +65,14 @@ Parameters:
     MinValue: 1
     MaxValue: 60
     Description: Minutes of log history to query per analysis window (1-60)
-  DedupWindowSeconds:
+  AnalysisDelaySeconds:
     Type: Number
-    Default: 300
-    MinValue: 60
+    Default: 30
+    MinValue: 0
     MaxValue: 900
-    Description: SQS FIFO deduplication window in seconds (60-900)
+    Description: >
+      SQS delivery delay in seconds before the analyzer runs. Defers analysis so
+      CloudWatch can ingest all correlated BGP/IKE events (replaces in-Lambda sleep).
   CreateLogGroup:
     Type: String
     Default: "true"
@@ -124,6 +126,7 @@ Resources:
       QueueName: !Sub "${AWS::StackName}-alerts.fifo"
       FifoQueue: true
       ContentBasedDeduplication: false
+      DelaySeconds: !Ref AnalysisDelaySeconds
       MessageRetentionPeriod: 3600
       VisibilityTimeout: 180
       KmsMasterKeyId: alias/aws/sqs
@@ -142,7 +145,44 @@ Resources:
         - Key: Application
           Value: !Ref AWS::StackName
 
-  # --- Lambda execution role ---
+  # --- Collector Lambda execution role (least privilege: enqueue only) ---
+  CollectorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+      Policies:
+        - PolicyName: vpn-bgp-collector-policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SqsSend
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt VpnAlertQueue.Arn
+              - Sid: KmsForSqs
+                Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService:
+                      - !Sub "sqs.${AWS::Region}.amazonaws.com"
+      Tags:
+        - Key: Application
+          Value: !Ref AWS::StackName
+
+  # --- Analyzer Lambda execution role (least privilege: read logs, Bedrock, publish) ---
   AnalyzerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -170,22 +210,32 @@ Resources:
                 Effect: Allow
                 Action:
                   - bedrock:InvokeModel
-                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}"
+                Resource:
+                  # Cross-region inference profiles (for example,
+                  # us.anthropic.claude-haiku-4-5-...) are invoked through an
+                  # inference-profile ARN. Scope to the configured profile in this account.
+                  - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/${BedrockModelId}"
+                  # The profile routes each InvokeModel call to the underlying foundation
+                  # models in the Regions it spans, so the role also needs foundation-model
+                  # invoke access. (A direct, non-profile model ID matches here as well.)
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
               - Sid: SnsPublish
                 Effect: Allow
                 Action:
                   - sns:Publish
                 Resource: !Ref VpnAlertTopic
-              - Sid: SqsAccess
+              - Sid: SqsConsume
                 Effect: Allow
                 Action:
-                  - sqs:SendMessage
                   - sqs:ReceiveMessage
                   - sqs:DeleteMessage
                   - sqs:GetQueueAttributes
-                Resource:
-                  - !GetAtt VpnAlertQueue.Arn
-                  - !GetAtt AnalyzerDLQ.Arn
+                Resource: !GetAtt VpnAlertQueue.Arn
+              - Sid: SqsDlqSend
+                Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt AnalyzerDLQ.Arn
               - Sid: KmsForEncryptedResources
                 Effect: Allow
                 Action:
@@ -201,33 +251,49 @@ Resources:
         - Key: Application
           Value: !Ref AWS::StackName
 
-  # --- Lambda function (dual-mode: collector + analyzer) ---
+  # --- Collector Lambda (CloudWatch Logs subscription filter -> SQS FIFO) ---
+  CollectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-collector"
+      Runtime: python3.12
+      Handler: vpn_bgp_analyzer.cloudwatch_handler
+      Role: !GetAtt CollectorRole.Arn
+      CodeUri: src/lambda/
+      Timeout: 30
+      MemorySize: 256
+      ReservedConcurrentExecutions: 5
+      Environment:
+        Variables:
+          SQS_QUEUE_URL: !Ref VpnAlertQueue
+      Tags:
+        Application: !Ref AWS::StackName
+
+  # --- Analyzer Lambda (SQS FIFO -> CloudWatch Logs query -> Bedrock -> SNS) ---
   AnalyzerFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${AWS::StackName}-analyzer"
       Runtime: python3.12
-      Handler: vpn_bgp_analyzer.lambda_handler
+      Handler: vpn_bgp_analyzer.sqs_handler
       Role: !GetAtt AnalyzerRole.Arn
       CodeUri: src/lambda/
       Timeout: 120
       MemorySize: 512
-      ReservedConcurrentExecutions: 5
+      ReservedConcurrentExecutions: 2
       DeadLetterQueue:
         Type: SQS
         TargetArn: !GetAtt AnalyzerDLQ.Arn
       Environment:
         Variables:
           SNS_TOPIC_ARN: !Ref VpnAlertTopic
-          SQS_QUEUE_URL: !Ref VpnAlertQueue
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           LOG_GROUP: !Ref VpnLogGroupName
           LOOKBACK_MINUTES: !Ref LookbackMinutes
-          DEDUP_WINDOW_SECONDS: !Ref DedupWindowSeconds
       Tags:
         Application: !Ref AWS::StackName
 
-  # --- SQS FIFO -> Lambda event source mapping ---
+  # --- SQS FIFO -> Analyzer Lambda event source mapping ---
   SqsEventSourceMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -236,14 +302,17 @@ Resources:
       BatchSize: 1
       Enabled: true
 
-  # --- Allow CloudWatch Logs to invoke Lambda ---
+  # --- Allow CloudWatch Logs to invoke the Collector Lambda ---
   CwLogsInvokePermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !Ref AnalyzerFunction
+      FunctionName: !Ref CollectorFunction
       Action: lambda:InvokeFunction
       Principal: !Sub "logs.${AWS::Region}.amazonaws.com"
       SourceArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${VpnLogGroupName}:*"
+      # SourceAccount pins the invoker to this account (confused-deputy defense).
+      # SourceArn already scopes to the specific log group; this is belt-and-suspenders.
+      SourceAccount: !Ref AWS::AccountId
 
   # --- CloudWatch Logs subscription filter for BGP/IKE anomalies ---
   VpnLogSubscriptionFilter:
@@ -254,11 +323,14 @@ Resources:
       LogGroupName: !Ref VpnLogGroupName
       FilterName: vpn-bgp-anomaly-filter
       FilterPattern: '?"Cease" ?"prefix limit" ?"\"status\":\"DOWN\"" ?"DENIED" ?"ike_phase1_state\":\"down" ?"ike_phase2_state\":\"down"'
-      DestinationArn: !GetAtt AnalyzerFunction.Arn
+      DestinationArn: !GetAtt CollectorFunction.Arn
 
 Outputs:
+  CollectorFunctionArn:
+    Description: Collector Lambda function ARN (CloudWatch Logs subscription target)
+    Value: !GetAtt CollectorFunction.Arn
   AnalyzerFunctionArn:
-    Description: Lambda function ARN
+    Description: Analyzer Lambda function ARN (SQS-triggered)
     Value: !GetAtt AnalyzerFunction.Arn
   SnsTopicArn:
     Description: SNS topic for VPN alerts

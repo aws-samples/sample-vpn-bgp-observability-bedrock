@@ -1,6 +1,6 @@
 # Building Intelligent VPN Observability: Decoding AWS Site-to-Site VPN Logs with Amazon Bedrock
 
-> **Note:** This is sample code intended as a reference implementation. You can use it as a foundation for your own solution, but it is not production-ready out of the box. Before deploying, work with your security and compliance teams to apply appropriate hardening for your environment. Deploying this sample may incur AWS charges for Lambda, SQS, SNS, CloudWatch Logs, and Amazon Bedrock usage — see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. No warranty is implied.
+> **Note:** This is sample code intended as a reference implementation. You can use it as a foundation for your own solution, but it is not production-ready out of the box. Before deploying, work with your security and compliance teams to apply appropriate hardening for your environment. Deploying this sample incurs AWS charges — see [Cost Considerations](#cost-considerations) and the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. No warranty is implied.
 
 This sample demonstrates how to build an AI-powered observability pipeline for AWS Site-to-Site VPN connections. It uses the BGP and IKE logging feature to stream VPN events to Amazon CloudWatch Logs, then automatically analyzes anomalies using Amazon Bedrock to generate actionable remediation recommendations.
 
@@ -12,25 +12,32 @@ CloudWatch Logs (VPN BGP + IKE logs)
   ├─ Subscription Filter (BGP anomalies, IKE failures)
   │
   ▼
-Lambda (collector mode)
+Collector Lambda (cloudwatch_handler)
   │
-  ├─ Sends message to SQS FIFO with 5-min dedup window
-  │
-  ▼
-SQS FIFO Queue
+  ├─ Sends a small trigger token to SQS FIFO (constant dedup ID)
   │
   ▼
-Lambda (analyzer mode)
+SQS FIFO Queue  (dedup + 30s delivery delay; holds a trigger token, not log data)
   │
-  ├─ Queries CloudWatch Logs (last 7 min, all tunnel streams)
+  ▼
+Analyzer Lambda (sqs_handler)
+  │
+  ├─ Queries CloudWatch Logs directly (last 7 min, all tunnel streams)
   ├─ Filters: BGP status changes + IKE down/error events only
   ├─ Calls Amazon Bedrock (Claude) with VPN-specific prompt
-  └─ Publishes consolidated analysis via Amazon SNS
+  └─ Publishes ONE consolidated analysis via Amazon SNS → email
 ```
+
+The pipeline uses two single-purpose Lambda functions that share one code package, each with its own least-privilege IAM role:
+
+- **Collector** (`cloudwatch_handler`) — invoked by the subscription filter; its only job is to enqueue a trigger token. Its role grants `sqs:SendMessage` only.
+- **Analyzer** (`sqs_handler`) — invoked by the SQS queue; queries CloudWatch Logs, calls Bedrock, and publishes to SNS. Its role grants CloudWatch Logs read, `bedrock:InvokeModel`, `sns:Publish`, and SQS consume.
 
 ### Why SQS FIFO?
 
-A single VPN event (e.g., tunnel failover) generates multiple log entries across BGP and IKE streams. Without deduplication, you'd receive dozens of emails per incident. The FIFO queue uses a 5-minute deduplication window so all events within the same window produce exactly one analysis email.
+A single VPN event (for example, a tunnel failover) generates many log entries across the BGP and IKE streams, and each one trips the subscription filter. Without deduplication you would receive dozens of emails per incident. The Collector sends a small trigger token to the FIFO queue using a **constant deduplication ID**, so the SQS FIFO 5-minute deduplication interval (anchored at the first event) collapses all of an incident's triggers into a single message — **one analysis email per incident**, even when the incident spans a wall-clock boundary. The queue's **30-second delivery delay** gives CloudWatch time to ingest all correlated events before the Analyzer runs (this replaces an in-function `sleep`, so no Lambda compute is billed while waiting).
+
+The queue carries only a trigger token — never log data. The Analyzer reads the events from CloudWatch Logs itself (a 7-minute lookback across all tunnel streams), so it always sees the full incident context, not just the single line that tripped the filter.
 
 ## Detected Scenarios
 
@@ -86,20 +93,23 @@ See [docs/manual-deployment.md](docs/manual-deployment.md) for step-by-step CLI 
 
 ## Configuration
 
-| Environment Variable | Default | Description |
-|---|---|---|
-| `LOG_GROUP` | *(required)* | CloudWatch Logs group name for VPN logs |
-| `SNS_TOPIC_ARN` | *(required)* | SNS topic ARN for alert notifications |
-| `SQS_QUEUE_URL` | *(required)* | SQS FIFO queue URL for deduplication |
-| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID (inference profile) |
-| `LOOKBACK_MINUTES` | `7` | Minutes of logs to query per analysis |
-| `DEDUP_WINDOW_SECONDS` | `300` | SQS FIFO dedup window (seconds) |
+The Collector and Analyzer functions each receive only the environment variables they need:
+
+| Environment Variable | Function | Default | Description |
+|---|---|---|---|
+| `SQS_QUEUE_URL` | Collector | *(required)* | SQS FIFO queue URL the trigger token is sent to |
+| `DEDUP_ID` | Collector | `vpn-bgp-incident` | Constant FIFO deduplication ID (one incident = one alert) |
+| `LOG_GROUP` | Analyzer | *(required)* | CloudWatch Logs group name for VPN logs |
+| `SNS_TOPIC_ARN` | Analyzer | *(required)* | SNS topic ARN for alert notifications |
+| `BEDROCK_MODEL_ID` | Analyzer | `us.anthropic.claude-haiku-4-5-20251001-v1:0` | Bedrock model ID (inference profile) |
+| `LOOKBACK_MINUTES` | Analyzer | `7` | Minutes of logs to query per analysis |
 
 ### Stack Parameters
 
 | Parameter | Default | Description |
 |---|---|---|
 | `CreateLogGroup` | `true` | Set to `false` if the VPN log group already exists |
+| `AnalysisDelaySeconds` | `30` | SQS delivery delay (seconds) before the Analyzer runs, so CloudWatch can finish ingesting the incident's events |
 
 ## Customizing the AI Prompt
 
@@ -112,6 +122,8 @@ The Bedrock prompt template is in `src/lambda/vpn_bgp_analyzer.py`. It's structu
 - **RELEVANT AWS DOCUMENTATION**: Links to applicable troubleshooting guides
 
 You can customize the prompt for your environment by modifying the `PROMPT_TEMPLATE` variable.
+
+> **Production tip:** For production, externalize the prompt to [Amazon Bedrock Prompt Management](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-management.html) so it can be versioned and updated independently of the function code. This lets you iterate on prompt wording (and roll back) without redeploying the Lambda, and avoids losing prompt history if the function is edited.
 
 ## Cost Considerations
 
